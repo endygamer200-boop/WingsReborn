@@ -1,0 +1,85 @@
+name: Build Wings Reborn 1.12.2
+
+# Estructura del repo:
+#   WingsReborn-1_12_2.zip      <- el proyecto (en la carpeta principal)
+#   .github/workflows/build.yml <- este archivo
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # ForgeGradle 2.3 (Forge 1.12.2) solo funciona con Java 8
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Unzip the project
+        run: |
+          set -e
+          ZIP=$(ls WingsReborn*.zip 2>/dev/null | head -n1 || true)
+          if [ -z "$ZIP" ]; then ZIP=$(ls *.zip | head -n1); fi
+          echo "Using $ZIP"
+          rm -rf _build && mkdir _build
+          unzip -q "$ZIP" -d _build
+          DIR=$(dirname "$(find _build -maxdepth 3 -name build.gradle | head -n1)")
+          echo "Project dir: $DIR"
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+
+      # Cache de Gradle / ForgeGradle (acelera mucho los builds siguientes)
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-fg2-${{ hashFiles('WingsReborn*.zip') }}
+          restore-keys: gradle-fg2-
+
+      - name: Setup workspace (Forge 1.12.2 + MCP stable_39)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          set -o pipefail
+          chmod +x gradlew
+          ./gradlew setupCIWorkspace --no-daemon --stacktrace 2>&1 | tee setup.log
+
+      # Las fuentes vienen decompiladas con nombres SRG (func_/field_):
+      # este paso las remapea a nombres MCP antes de compilar
+      - name: Deobfuscate sources (SRG -> MCP)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          set -o pipefail
+          python3 tools/deobf.py 2>&1 | tee deobf.log
+
+      - name: Build
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          set -o pipefail
+          ./gradlew build --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            ${{ env.PROJECT_DIR }}/setup.log
+            ${{ env.PROJECT_DIR }}/deobf.log
+            ${{ env.PROJECT_DIR }}/build.log
+          if-no-files-found: ignore
+
+      - name: Upload the jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: WingsReborn-1.12.2
+          path: ${{ env.PROJECT_DIR }}/build/libs/*.jar
+          if-no-files-found: error
