@@ -60,14 +60,21 @@ jobs:
           set -o pipefail
           python3 tools/deobf.py 2>&1 | tee deobf.log
 
+      # deobfCompile no deja LLibrary en el classpath de compileJava con setupCIWorkspace
+      # (la tarea de deobf sale SKIPPED). LLibrary solo se usa para compilar
+      # (en runtime la aporta el mod), asi que basta con compileOnly.
+      - name: Patch build.gradle (LLibrary -> compileOnly)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          set -e
+          sed -i "s/^\([[:space:]]*\)deobfCompile 'curse.maven:llibrary/\1compileOnly 'curse.maven:llibrary/" build.gradle
+          grep -n "llibrary" build.gradle
+
       - name: Build
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           set -o pipefail
-          # setupCIWorkspace de nuevo en la misma invocacion: asi ForgeGradle
-          # deobfusca LLibrary (deobfCompile) y la deja en el classpath de compileJava.
-          # Las tareas ya hechas salen UP-TO-DATE, no cuesta casi nada.
-          ./gradlew setupCIWorkspace build --no-daemon --stacktrace 2>&1 | tee build.log
+          ./gradlew build --no-daemon --stacktrace 2>&1 | tee build.log
 
       - name: Upload logs
         if: always()
