@@ -60,15 +60,24 @@ jobs:
           set -o pipefail
           python3 tools/deobf.py 2>&1 | tee deobf.log
 
-      # deobfCompile no deja LLibrary en el classpath de compileJava con setupCIWorkspace
-      # (la tarea de deobf sale SKIPPED). LLibrary solo se usa para compilar
-      # (en runtime la aporta el mod), asi que basta con compileOnly.
-      - name: Patch build.gradle (LLibrary -> compileOnly)
+      # El jar de LLibrary de cursemaven NO trae las clases que usa el mod
+      # (llibrary.server.asm.*, PlayerModelEvent...). Se usa el jar "dev" oficial
+      # de maven.mcmoddev.com (+ llibrary-core), solo para compilar.
+      - name: Patch build.gradle (LLibrary dev jar)
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           set -e
-          sed -i "s/^\([[:space:]]*\)deobfCompile 'curse.maven:llibrary/\1compileOnly 'curse.maven:llibrary/" build.gradle
-          grep -n "llibrary" build.gradle
+          sed -i "/llibrary-243298/d" build.gradle
+          printf '%s\n' \
+            '' \
+            'repositories {' \
+            "    maven { url 'https://maven.mcmoddev.com' }" \
+            '}' \
+            'dependencies {' \
+            "    compileOnly 'net.ilexiconn:llibrary:1.7.19-1.12.2:dev'" \
+            "    compileOnly 'net.ilexiconn:llibrary-core:1.0.11-1.12.2'" \
+            '}' >> build.gradle
+          tail -12 build.gradle
 
       - name: Build
         working-directory: ${{ env.PROJECT_DIR }}
