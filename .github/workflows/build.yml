@@ -2,6 +2,7 @@ name: Build Wings Reborn 1.12.2
 
 # Estructura del repo:
 #   WingsReborn-1_12_2.zip      <- el proyecto (en la carpeta principal)
+#   llibrary-1.7.20-1.12.2.jar  <- LLibrary (jar de release; cualquier nombre llibrary*.jar)
 #   .github/workflows/build.yml <- este archivo
 on:
   push:
@@ -60,26 +61,46 @@ jobs:
           set -o pipefail
           python3 tools/deobf.py 2>&1 | tee deobf.log
 
-      # maven.mcmoddev.com ya no responde y el jar de cursemaven no trae las clases.
-      # Se usa el jar de LLibrary 1.12.2 que subes tu a la carpeta principal del repo
-      # (llibrary-1.7.19-1.12.2.jar o 1.7.20), solo para compilar.
-      - name: Add LLibrary jar from repo root
+      # El jar de release de LLibrary trae las clases del mod (llibrary.client/server...),
+      # pero las que usa el coremod (llibrary.server.asm.*, PlayerModelEvent,
+      # ApplyRenderRotationsEvent) estan en llibrary-core, que va ANIDADO dentro de ese jar.
+      # Se extrae y se deja todo en libs/ para compilar.
+      - name: Add LLibrary jars from repo root
         run: |
           set -e
-          JAR=$(ls llibrary*.jar 2>/dev/null | head -n1 || true)
+          JAR=$(ls llibrary-[0-9]*.jar 2>/dev/null | head -n1 || true)
+          if [ -z "$JAR" ]; then JAR=$(ls llibrary*.jar 2>/dev/null | grep -v core | head -n1 || true); fi
           if [ -z "$JAR" ]; then
-            echo "::error::Falta llibrary-1.7.19-1.12.2.jar en la carpeta principal del repo (junto al zip)."
+            echo "::error::Falta el jar de LLibrary (llibrary-1.7.x-1.12.2.jar) en la carpeta principal del repo."
             exit 1
           fi
           echo "Using $JAR"
-          if ! unzip -l "$JAR" | grep -q 'llibrary/server/asm/InsnPredicate'; then
-            echo "::error::$JAR no es LLibrary para 1.12.2 (no tiene server/asm/InsnPredicate). Usa 1.7.19 o 1.7.20 de 1.12.2."
+          LIBS="$PROJECT_DIR/libs"
+          rm -rf "$LIBS" _llib && mkdir -p "$LIBS" _llib
+          cp "$JAR" "$LIBS/llibrary.jar"
+
+          # llibrary-core anidado dentro del jar de LLibrary
+          unzip -o -j "$JAR" 'llibrary-core*.jar' -d _llib >/dev/null 2>&1 || true
+          CORE=$(ls _llib/llibrary-core*.jar 2>/dev/null | head -n1 || true)
+          # o suelto en la raiz del repo
+          if [ -z "$CORE" ]; then CORE=$(ls llibrary-core*.jar 2>/dev/null | head -n1 || true); fi
+          if [ -n "$CORE" ]; then cp "$CORE" "$LIBS/llibrary-core.jar"; fi
+
+          echo "--- Contenido de libs/ ---"; ls -la "$LIBS"
+          echo "--- Clases requeridas ---"
+          FOUND=0
+          for f in "$LIBS"/*.jar; do
+            if unzip -l "$f" | grep -qE 'llibrary/server/asm/InsnPredicate'; then FOUND=1; echo "InsnPredicate en $f"; fi
+          done
+          if [ "$FOUND" != "1" ]; then
+            echo "::error::No se encontro llibrary/server/asm/InsnPredicate. Contenido de $JAR:"
+            unzip -l "$JAR" | head -80
             exit 1
           fi
-          mkdir -p "$PROJECT_DIR/libs"
-          cp "$JAR" "$PROJECT_DIR/libs/llibrary.jar"
+          for f in "$LIBS"/*.jar; do unzip -l "$f" | grep -E 'PlayerModelEvent|ApplyRenderRotationsEvent' || true; done
 
-      - name: Patch build.gradle (LLibrary local jar)
+      # Quita la dependencia de cursemaven y compila contra los jars de libs/
+      - name: Patch build.gradle (LLibrary local jars)
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           set -e
@@ -87,7 +108,7 @@ jobs:
           printf '%s\n' \
             '' \
             'dependencies {' \
-            "    compileOnly files('libs/llibrary.jar')" \
+            "    compileOnly fileTree(dir: 'libs', include: '*.jar')" \
             '}' >> build.gradle
           tail -8 build.gradle
 
