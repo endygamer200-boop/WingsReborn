@@ -64,7 +64,10 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           set -o pipefail
-          ./gradlew build --no-daemon --stacktrace 2>&1 | tee build.log
+          # setupCIWorkspace de nuevo en la misma invocacion: asi ForgeGradle
+          # deobfusca LLibrary (deobfCompile) y la deja en el classpath de compileJava.
+          # Las tareas ya hechas salen UP-TO-DATE, no cuesta casi nada.
+          ./gradlew setupCIWorkspace build --no-daemon --stacktrace 2>&1 | tee build.log
 
       - name: Upload logs
         if: always()
