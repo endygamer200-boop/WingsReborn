@@ -60,24 +60,36 @@ jobs:
           set -o pipefail
           python3 tools/deobf.py 2>&1 | tee deobf.log
 
-      # El jar de LLibrary de cursemaven NO trae las clases que usa el mod
-      # (llibrary.server.asm.*, PlayerModelEvent...). Se usa el jar "dev" oficial
-      # de maven.mcmoddev.com (+ llibrary-core), solo para compilar.
-      - name: Patch build.gradle (LLibrary dev jar)
+      # maven.mcmoddev.com ya no responde y el jar de cursemaven no trae las clases.
+      # Se usa el jar de LLibrary 1.12.2 que subes tu a la carpeta principal del repo
+      # (llibrary-1.7.19-1.12.2.jar o 1.7.20), solo para compilar.
+      - name: Add LLibrary jar from repo root
+        run: |
+          set -e
+          JAR=$(ls llibrary*.jar 2>/dev/null | head -n1 || true)
+          if [ -z "$JAR" ]; then
+            echo "::error::Falta llibrary-1.7.19-1.12.2.jar en la carpeta principal del repo (junto al zip)."
+            exit 1
+          fi
+          echo "Using $JAR"
+          if ! unzip -l "$JAR" | grep -q 'llibrary/server/asm/InsnPredicate'; then
+            echo "::error::$JAR no es LLibrary para 1.12.2 (no tiene server/asm/InsnPredicate). Usa 1.7.19 o 1.7.20 de 1.12.2."
+            exit 1
+          fi
+          mkdir -p "$PROJECT_DIR/libs"
+          cp "$JAR" "$PROJECT_DIR/libs/llibrary.jar"
+
+      - name: Patch build.gradle (LLibrary local jar)
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           set -e
           sed -i "/llibrary-243298/d" build.gradle
           printf '%s\n' \
             '' \
-            'repositories {' \
-            "    maven { url 'https://maven.mcmoddev.com' }" \
-            '}' \
             'dependencies {' \
-            "    compileOnly 'net.ilexiconn:llibrary:1.7.19-1.12.2:dev'" \
-            "    compileOnly 'net.ilexiconn:llibrary-core:1.0.11-1.12.2'" \
+            "    compileOnly files('libs/llibrary.jar')" \
             '}' >> build.gradle
-          tail -12 build.gradle
+          tail -8 build.gradle
 
       - name: Build
         working-directory: ${{ env.PROJECT_DIR }}
